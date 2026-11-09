@@ -23,6 +23,7 @@ const MAX_FOTOS = 6;
 interface FotoLocal {
   uri: string;
   mimeType?: string | null;
+  base64?: string | null;
 }
 
 export default function AnunciarScreen() {
@@ -45,6 +46,8 @@ export default function AnunciarScreen() {
   const [local, setLocal] = useState<Coords | null>(null);
   const [endereco, setEndereco] = useState('');
   const [bairro, setBairro] = useState('');
+  // texto de endereço que corresponde às coordenadas atuais; se o usuário editar o campo, geocodificamos de novo
+  const [enderecoDoLocal, setEnderecoDoLocal] = useState<string | null>(null);
   const [buscandoEndereco, setBuscandoEndereco] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
@@ -69,6 +72,7 @@ export default function AnunciarScreen() {
       setFotos((data.fotos as string[]).map((uri) => ({ uri })));
       setLocal({ latitude: data.latitude, longitude: data.longitude });
       setEndereco(data.endereco ?? '');
+      setEnderecoDoLocal(data.endereco ?? '');
       setBairro(data.bairro ?? '');
     })();
   }, [id]);
@@ -87,6 +91,7 @@ export default function AnunciarScreen() {
       const r = gps ? await enderecoDe(gps) : { endereco: contato?.endereco ?? '', bairro: usuario?.bairro ?? '' };
       if (!ativo) return;
       setEndereco((e) => e || r.endereco);
+      setEnderecoDoLocal((d) => d ?? r.endereco);
       setBairro((b) => b || r.bairro);
     })();
     return () => {
@@ -102,22 +107,29 @@ export default function AnunciarScreen() {
     setLocal(gps);
     const r = await enderecoDe(gps);
     setEndereco(r.endereco);
+    setEnderecoDoLocal(r.endereco);
     setBairro(r.bairro);
   };
 
-  const buscarEndereco = async () => {
-    if (!endereco.trim()) return;
+  /** Converte o endereço digitado em coordenadas e atualiza o local. */
+  const buscarEndereco = async (): Promise<Coords | null> => {
+    const texto = endereco.trim();
+    if (!texto) return null;
     setBuscandoEndereco(true);
-    const c = await coordenadasDe(endereco);
+    const c = await coordenadasDe(texto);
     setBuscandoEndereco(false);
     if (!c) {
-      Alert.alert('Endereço não encontrado', 'Confira o endereço e tente novamente (inclua cidade).');
-      return;
+      Alert.alert('Endereço não encontrado', 'Confira o endereço e tente novamente (inclua número e cidade).');
+      return null;
     }
     setLocal(c);
+    setEnderecoDoLocal(texto);
     const r = await enderecoDe(c);
     if (r.bairro) setBairro(r.bairro);
+    return c;
   };
+
+  const enderecoAlterado = endereco.trim() !== '' && endereco.trim() !== (enderecoDoLocal ?? '').trim();
 
   const escolherFotos = async () => {
     const res = await ImagePicker.launchImageLibraryAsync({
@@ -125,17 +137,18 @@ export default function AnunciarScreen() {
       allowsMultipleSelection: true,
       selectionLimit: MAX_FOTOS - fotos.length,
       quality: 0.6,
+      base64: true,
     });
     if (!res.canceled) {
-      setFotos([...fotos, ...res.assets.map((a) => ({ uri: a.uri, mimeType: a.mimeType }))].slice(0, MAX_FOTOS));
+      setFotos([...fotos, ...res.assets.map((a) => ({ uri: a.uri, mimeType: a.mimeType, base64: a.base64 }))].slice(0, MAX_FOTOS));
     }
   };
 
   const tirarFoto = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) return;
-    const res = await ImagePicker.launchCameraAsync({ quality: 0.6 });
-    if (!res.canceled) setFotos([...fotos, { uri: res.assets[0].uri, mimeType: res.assets[0].mimeType }].slice(0, MAX_FOTOS));
+    const res = await ImagePicker.launchCameraAsync({ quality: 0.6, base64: true });
+    if (!res.canceled) setFotos([...fotos, { uri: res.assets[0].uri, mimeType: res.assets[0].mimeType, base64: res.assets[0].base64 }].slice(0, MAX_FOTOS));
   };
 
   const alternarInteresse = (fid: number) =>
@@ -167,7 +180,13 @@ export default function AnunciarScreen() {
   const publicar = async () => {
     // RN02 — campos obrigatórios
     if (!frutaId) return Alert.alert('Falta a fruta', 'Escolha qual fruta você tem no quintal.');
-    if (!localEfetivo) return Alert.alert('Falta a localização', 'Use sua localização atual ou busque um endereço.');
+    // Endereço digitado e ainda não buscado: geocodifica agora para não publicar na posição antiga
+    let coordenadas = localEfetivo;
+    if (enderecoAlterado) {
+      coordenadas = await buscarEndereco();
+      if (!coordenadas) return;
+    }
+    if (!coordenadas) return Alert.alert('Falta a localização', 'Use sua localização atual ou busque um endereço.');
     const precoNum = preco ? Number(preco.replace(',', '.')) : null;
     if (vende && (precoNum == null || Number.isNaN(precoNum) || precoNum < 0)) {
       return Alert.alert('Preço', 'Informe um preço válido por unidade.');
@@ -175,7 +194,7 @@ export default function AnunciarScreen() {
 
     setSalvando(true);
     try {
-      const urls = await Promise.all(fotos.map((f) => enviarFoto(f.uri, session!.user.id, f.mimeType)));
+      const urls = await Promise.all(fotos.map((f) => enviarFoto(f, session!.user.id)));
       const dados = {
         fruta_id: frutaId,
         quantidade,
@@ -186,8 +205,8 @@ export default function AnunciarScreen() {
         fotos: urls,
         endereco: endereco.trim() || null,
         bairro: bairro.trim() || null,
-        latitude: localEfetivo.latitude,
-        longitude: localEfetivo.longitude,
+        latitude: coordenadas.latitude,
+        longitude: coordenadas.longitude,
         ...(editando ? {} : { status: 'disponivel' }),
       };
 
@@ -344,7 +363,11 @@ export default function AnunciarScreen() {
           </View>
           <Botao titulo="Usar minha localização atual" icone="locate" variante="texto" onPress={usarGps} />
           <Text style={styles.meta}>
-            {localEfetivo ? '✓ Localização definida. No mapa aparece uma posição aproximada (~100 m) para proteger sua privacidade.' : 'Defina a localização para aparecer no mapa.'}
+            {enderecoAlterado
+              ? 'Endereço alterado — toque na lupa (ou publique) para localizá-lo no mapa.'
+              : localEfetivo
+                ? '✓ Localização definida. No mapa aparece uma posição aproximada (~100 m) para proteger sua privacidade.'
+                : 'Defina a localização para aparecer no mapa.'}
           </Text>
         </ScrollView>
 

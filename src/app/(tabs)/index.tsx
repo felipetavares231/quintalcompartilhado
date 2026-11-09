@@ -12,7 +12,7 @@ import { useAnunciosProximos } from '@/hooks/use-anuncios';
 import { useLocalizacao } from '@/hooks/use-localizacao';
 import { quantidadeFruta } from '@/lib/format';
 import { CENTRO_PADRAO } from '@/lib/geo';
-import type { AnuncioCompleto, Fruta } from '@/lib/types';
+import { MODO_LABEL, type AnuncioCompleto, type Fruta } from '@/lib/types';
 
 type FiltroModo = 'todos' | 'troca' | 'venda' | 'doacao';
 const RAIOS = [1, 3, 5, 10, 25];
@@ -28,7 +28,7 @@ export default function MapaScreen() {
   const [modo, setModo] = useState<FiltroModo>('todos');
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [painelAberto, setPainelAberto] = useState(false);
-  const [selecionado, setSelecionado] = useState<AnuncioCompleto | null>(null);
+  const [grupoSel, setGrupoSel] = useState<string | null>(null);
 
   const { anuncios, carregando, erro } = useAnunciosProximos(coords ?? (negada ? CENTRO_PADRAO : null), raio);
 
@@ -62,6 +62,19 @@ export default function MapaScreen() {
     });
   }, [anuncios, busca, frutaSel, modo]);
 
+  // Agrupa anúncios no mesmo ponto (o banco arredonda as coordenadas para ~100 m)
+  const grupos = useMemo(() => {
+    const m = new Map<string, Grupo>();
+    filtrados.forEach((a) => {
+      const chave = `${a.latitude.toFixed(3)},${a.longitude.toFixed(3)}`;
+      const g = m.get(chave);
+      if (g) g.anuncios.push(a);
+      else m.set(chave, { chave, latitude: a.latitude, longitude: a.longitude, anuncios: [a] });
+    });
+    return [...m.values()];
+  }, [filtrados]);
+  const selecionado = grupos.find((g) => g.chave === grupoSel) ?? null;
+
   const filtrosAtivos = (modo !== 'todos' ? 1 : 0) + (raio !== 5 ? 1 : 0);
   const quintais = new Set(filtrados.map((a) => a.usuario_id)).size;
 
@@ -74,16 +87,16 @@ export default function MapaScreen() {
         showsUserLocation={!!coords}
         showsMyLocationButton={false}
         toolbarEnabled={false}
-        onPress={() => setSelecionado(null)}>
-        {filtrados.map((a) => {
-          const sel = selecionado?.id === a.id;
+        onPress={() => setGrupoSel(null)}>
+        {grupos.map((g) => {
+          const sel = grupoSel === g.chave;
           return (
-            <PinFruta
-              // a key muda ao selecionar para remontar o marker e redesenhar o pin ampliado
-              key={`${a.id}${sel ? '-sel' : ''}`}
-              anuncio={a}
+            <PinGrupo
+              // a key muda ao selecionar ou ao mudar o conteúdo, para remontar o marker e redesenhar o pin
+              key={`${g.chave}|${g.anuncios.map((a) => a.id).join(',')}${sel ? '|sel' : ''}`}
+              grupo={g}
               selecionado={sel}
-              onPress={() => setSelecionado(a)}
+              onPress={() => setGrupoSel(g.chave)}
             />
           );
         })}
@@ -129,18 +142,30 @@ export default function MapaScreen() {
 
       {/* Balão do pin selecionado */}
       {selecionado && (
-        <Pressable style={styles.balao} onPress={() => router.push(`/oferta/${selecionado.id}`)}>
-          <Text style={{ fontSize: 22 }}>{selecionado.fruta.emoji}</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.balaoTitulo}>{quantidadeFruta(selecionado.quantidade, selecionado.unidade, selecionado.fruta.nome)}</Text>
-            <Text style={styles.balaoSub} numberOfLines={1}>
-              {selecionado.interesses.length
-                ? `procura ${selecionado.interesses.map((i) => i.fruta.nome.toLowerCase()).join(', ')}`
-                : selecionado.usuario.nome}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
-        </Pressable>
+        <View style={styles.balao}>
+          {selecionado.anuncios.length > 1 && (
+            <Text style={styles.balaoCabecalho}>{selecionado.anuncios.length} ofertas neste local</Text>
+          )}
+          <ScrollView style={{ maxHeight: 220 }} bounces={false}>
+            {selecionado.anuncios.map((a, i) => (
+              <Pressable
+                key={a.id}
+                style={({ pressed }) => [styles.balaoItem, i > 0 && styles.balaoDivisor, pressed && { opacity: 0.6 }]}
+                onPress={() => router.push(`/oferta/${a.id}`)}>
+                <Text style={{ fontSize: 22 }}>{a.fruta.emoji}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.balaoTitulo}>{quantidadeFruta(a.quantidade, a.unidade, a.fruta.nome)}</Text>
+                  <Text style={styles.balaoSub} numberOfLines={1}>
+                    {a.interesses.length && (a.modo === 'troca' || a.modo === 'ambos')
+                      ? `${a.usuario.nome} · procura ${a.interesses.map((x) => x.fruta.nome.toLowerCase()).join(', ')}`
+                      : `${a.usuario.nome} · ${MODO_LABEL[a.modo].toLowerCase()}`}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
       )}
 
       {/* Minha localização */}
@@ -223,24 +248,55 @@ export default function MapaScreen() {
   );
 }
 
-/** Marker com view customizada; só rastreia mudanças logo após montar (desempenho). */
-function PinFruta({ anuncio: a, selecionado, onPress }: { anuncio: AnuncioCompleto; selecionado: boolean; onPress: () => void }) {
+interface Grupo {
+  chave: string;
+  latitude: number;
+  longitude: number;
+  anuncios: AnuncioCompleto[];
+}
+
+const MAX_EMOJIS_PIN = 3;
+
+/**
+ * Pin de um ponto do mapa. Com um anúncio mostra a fruta; com vários mostra
+ * até 3 frutas lado a lado e um "+N" com o restante.
+ * Só rastreia mudanças logo após montar (desempenho).
+ */
+function PinGrupo({ grupo, selecionado, onPress }: { grupo: Grupo; selecionado: boolean; onPress: () => void }) {
   const [rastrear, setRastrear] = useState(true);
   useEffect(() => {
     const t = setTimeout(() => setRastrear(false), 800);
     return () => clearTimeout(t);
   }, []);
+
+  // frutas distintas do ponto (dois anúncios de banana mostram um só 🍌)
+  const frutas = [...new Map(grupo.anuncios.map((a) => [a.fruta.id, a.fruta])).values()];
+  const visiveis = frutas.slice(0, MAX_EMOJIS_PIN);
+  const resto = grupo.anuncios.length - visiveis.length;
+  const unico = grupo.anuncios.length === 1;
+
   return (
     <Marker
-      coordinate={{ latitude: a.latitude, longitude: a.longitude }}
+      coordinate={{ latitude: grupo.latitude, longitude: grupo.longitude }}
       tracksViewChanges={rastrear}
       onPress={(e) => {
         e.stopPropagation();
         onPress();
       }}>
-      <View style={[styles.pin, { borderColor: a.fruta.cor_do_pin }, selecionado && styles.pinSelecionado]}>
-        <Text style={{ fontSize: 20 }}>{a.fruta.emoji}</Text>
-      </View>
+      {unico ? (
+        <View style={[styles.pin, { borderColor: frutas[0].cor_do_pin }, selecionado && styles.pinSelecionado]}>
+          <Text style={{ fontSize: 20 }}>{frutas[0].emoji}</Text>
+        </View>
+      ) : (
+        <View style={[styles.pinGrupo, selecionado && styles.pinSelecionado]}>
+          {visiveis.map((f) => (
+            <Text key={f.id} style={{ fontSize: 18 }}>
+              {f.emoji}
+            </Text>
+          ))}
+          {resto > 0 && <Text style={styles.pinResto}>+{resto}</Text>}
+        </View>
+      )}
     </Marker>
   );
 }
@@ -286,14 +342,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pinGrupo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    height: 40,
+    paddingHorizontal: 8,
+    borderRadius: 20,
+    backgroundColor: Colors.surface,
+    borderWidth: 3,
+    borderColor: Colors.primary,
+  },
+  pinResto: { fontSize: 12, fontWeight: '800', color: Colors.primary, marginLeft: 2 },
   pinSelecionado: { transform: [{ scale: 1.2 }] },
   balao: {
     position: 'absolute',
     top: 150,
     alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
     backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
     paddingHorizontal: Spacing.lg,
@@ -301,6 +366,9 @@ const styles = StyleSheet.create({
     width: '80%',
     ...Shadow.card,
   },
+  balaoCabecalho: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  balaoItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: 6 },
+  balaoDivisor: { borderTopWidth: 1, borderTopColor: Colors.border },
   balaoTitulo: { fontSize: 15, fontWeight: '800', color: Colors.text },
   balaoSub: { fontSize: 13, color: Colors.textSecondary },
   localizar: {

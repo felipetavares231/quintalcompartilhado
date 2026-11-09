@@ -26,12 +26,14 @@ export default function OfertaScreen() {
   const [favorito, setFavorito] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
 
   const meuId = session?.user.id;
   const souDono = !!anuncio && anuncio.usuario_id === meuId;
 
   const carregar = useCallback(async () => {
-    const { data } = await supabase.from('anuncios').select(ANUNCIO_SELECT).eq('id', id).maybeSingle();
+    const { data, error } = await supabase.from('anuncios').select(ANUNCIO_SELECT).eq('id', id).maybeSingle();
+    setErro(error ? mensagemDeErro(error) : null);
     setAnuncio(data as unknown as AnuncioCompleto | null);
     if (meuId) {
       const [meus, fav] = await Promise.all([
@@ -61,7 +63,10 @@ export default function OfertaScreen() {
   if (!anuncio)
     return (
       <SafeAreaView style={{ flex: 1 }}>
-        <Vazio titulo="Oferta não encontrada" texto="Ela pode ter sido removida." acao={<Botao titulo="Voltar" onPress={() => router.back()} />} />
+        <Vazio
+          titulo={erro ? 'Não foi possível carregar a oferta' : 'Oferta não encontrada'}
+          texto={erro ?? 'Ela pode ter sido removida.'}
+          acao={<Botao titulo="Voltar" onPress={() => router.back()} />} />
       </SafeAreaView>
     );
 

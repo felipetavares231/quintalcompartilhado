@@ -58,7 +58,7 @@ export interface AnuncioCompleto extends Anuncio {
 }
 
 export const ANUNCIO_SELECT =
-  '*, fruta:frutas(*), usuario:usuarios(id, nome, bairro, nota_media, total_avaliacoes, total_trocas), interesses:anuncio_interesses(fruta:frutas(*))';
+  '*, fruta:frutas!anuncios_fruta_id_fkey(*), usuario:usuarios!anuncios_usuario_id_fkey(id, nome, bairro, nota_media, total_avaliacoes, total_trocas), interesses:anuncio_interesses(fruta:frutas(*))';
 
 export interface Proposta {
   id: string;
@@ -84,7 +84,7 @@ export interface PropostaCompleta extends Proposta {
 }
 
 export const PROPOSTA_SELECT =
-  '*, anuncio:anuncios(*, fruta:frutas(*), usuario:usuarios(id, nome, bairro, nota_media)), proponente:usuarios!propostas_proponente_id_fkey(id, nome, bairro, nota_media), fruta_oferecida:frutas(*), avaliacoes(avaliador_id)';
+  '*, anuncio:anuncios!propostas_anuncio_id_fkey(*, fruta:frutas!anuncios_fruta_id_fkey(*), usuario:usuarios!anuncios_usuario_id_fkey(id, nome, bairro, nota_media)), proponente:usuarios!propostas_proponente_id_fkey(id, nome, bairro, nota_media), fruta_oferecida:frutas!propostas_fruta_oferecida_id_fkey(*), avaliacoes(avaliador_id)';
 
 export interface Mensagem {
   id: string;

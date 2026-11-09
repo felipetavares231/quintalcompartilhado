@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Tabs } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Colors, Shadow } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 
 export default function TabsLayout() {
   const { session } = useAuth();
+  const insets = useSafeAreaInsets();
 
   return (
     <Tabs
@@ -14,7 +16,14 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textMuted,
-        tabBarStyle: { backgroundColor: Colors.surface, borderTopColor: Colors.border, height: 64, paddingTop: 6 },
+        // altura fixa + inset inferior: fica acima da barra de navegação do Android (botões voltar/home)
+        tabBarStyle: {
+          backgroundColor: Colors.surface,
+          borderTopColor: Colors.border,
+          height: 64 + insets.bottom,
+          paddingTop: 6,
+          paddingBottom: Math.max(insets.bottom, 8),
+        },
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
         sceneStyle: { backgroundColor: Colors.background },
       }}>
