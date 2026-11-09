@@ -1,18 +1,41 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { Colors } from '@/constants/theme';
+import { AuthProvider, useAuth } from '@/context/auth';
 
 SplashScreen.preventAutoHideAsync();
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+function Navegacao() {
+  const { carregando } = useAuth();
+
+  useEffect(() => {
+    if (!carregando) SplashScreen.hideAsync();
+  }, [carregando]);
+
+  if (carregando) return null;
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.background } }}>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="oferta/[id]" />
+      <Stack.Screen name="proposta/[id]" />
+      <Stack.Screen name="chat/[id]" />
+      <Stack.Screen name="anunciar" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="avaliar/[id]" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="login" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="cadastro" options={{ presentation: 'modal' }} />
+    </Stack>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <AuthProvider>
+      <StatusBar style="dark" />
+      <Navegacao />
+    </AuthProvider>
   );
 }
